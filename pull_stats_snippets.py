@@ -9,6 +9,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import synoptic_overview
 from dropsonde_profiles import path_project
+import pandas as pd
 
 #%%
 # differences between drop 4 and 6 temps, analysis here
@@ -47,6 +48,49 @@ ax.set_xlabel('T$_6$ - T$_4$ (°C)')
 ax.set_ylabel('Pressure (hPa)')
 ax.axhline(y=250)
 plt.show()
+
+
+
+
+# %%
+# load and plot axbt data!
+
+plt.figure(figsize=(5,8))
+plt.xlabel('Temperature (C)')
+plt.ylabel('Depth (m)')
+
+axbt_path = "/Users/ethanmurray/files-research-postdoc/data/aew/axbt/"
+file_names=[]
+os.chdir(axbt_path)
+for (dirpath, dirnames, files) in os.walk(axbt_path):
+    for filei, file in enumerate(files):
+        file_names.append(file)
+
+colors = ['k', 'grey', 'b', 'lightblue']
+
+# add curves here
+for filei, file in enumerate(np.sort(np.array(file_names))):
+    print(file)
+
+    # data = xr.open_dataset(axbt_path + file)
+
+    df = pd.read_csv(
+        axbt_path + file,
+        skiprows=4,                      # the ****, SOFX01, and header lines, plus the blank line after each
+        sep=r"\s+",                      # whitespace-delimited
+        names=["depth", "temp", "sal"],
+        na_values=-9.99,                 # missing values become NaN
+        skip_blank_lines=True,
+    )
+
+    # print first temp value -> sst!
+    print(f'SSTs for axbt {filei}: {df['temp'].values[0:5]} C')
+
+    plt.plot(df['temp'], df['depth'], c=colors[filei], label=f"{file[14:18]} Z")
+
+
+plt.legend()
+plt.gca().invert_yaxis()
 
 
 # %%

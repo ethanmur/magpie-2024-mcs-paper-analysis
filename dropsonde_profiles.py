@@ -771,20 +771,84 @@ def sal():
     print(f'Saved {outfile}')
 
 
-# ---------------------------------------------------------------------------
-# Figure 15: 2 x 2 — GOES | Skew-T 26 // Skew-T 21 | Skew-T 22
-# ---------------------------------------------------------------------------
-
-def outflow():
+def _outflow_tdr_row(fig, gs, path_goes, goes_files, lons, lats,
+                     show_flight_track=True):
     """
-    Figure 15: 2 x 2 layout.
-      (a) upper-left  : GOES-16 RGB (last file in goes-level2-tdr) with white
-                        markers for dropsonde locations 21, 22, and 26.
-      (b) upper-right : Skew-T of dropsonde index 26.
-      (c) lower-left  : Skew-T of dropsonde index 21.
-      (d) lower-right : Skew-T of dropsonde index 22.
+    Top row of Figure 15: 2 km TDR reflectivity (+ wind barbs, GOES RGB
+    background, as in Figure 7) for the two intermediate passes along the
+    eastern (18:38) and western (19:57) MCS edges, on the same domain as the
+    GOES panel (c). A ribbon in each panel gives the radar pass date and time.
+    """
+    import tdr_analysis
+    import magpie_data_plotting
 
-    Saves to figures/outflow_profiles.png
+    path_pv = str(path_project) + "/data/tdr/plan-view/"
+    pc      = ccrs.PlateCarree()
+    label_fs = plt.rcParams['axes.labelsize']
+
+    # (plan-view file, date/time ribbon, GOES file index [nearest in time],
+    #  flight-track window in decimal UTC hours, panel label)
+    passes = [('240715I1_1838_xy.nc', '7/15 18:38 UTC', 1, (18.35, 18.9),  'a'),   # east
+              ('240715I1_1957_xy.nc', '7/15 19:57 UTC', 2, (19.9,  20.25), 'b')]   # west
+
+    fl = xr.open_dataset('/Users/ethanmurray/files-research-postdoc/data/aew/flight-level/'
+                         '20240715I1_A_small.nc', decode_times=False)
+    fl_time = magpie_data_plotting.build_time_array(fl, axis_type='decimal')
+
+    for col, (pv_file, time_str, goes_i, (t0, t1), lab) in enumerate(passes):
+        ds    = xr.open_dataset(path_pv + pv_file)
+        lev_i = int(np.argmin(np.abs(ds['level'].values - 2.)))
+        goes_ds = synoptic_overview.data_subset(path_goes, goes_files[goes_i], lats, lons)
+
+        # report how much of this pass's 2 km echo the shared domain cuts off
+        lat2d = ds['LATITUDE'].isel(time=0).values
+        lon2d = ds['LONGITUDE'].isel(time=0).values
+        dbz   = ds['REFLECTIVITY'].isel(time=0, level=lev_i).values
+        ok    = np.isfinite(dbz) & (dbz > -998.)
+        inside = ((lon2d >= lons[0]) & (lon2d <= lons[1]) &
+                  (lat2d >= lats[0]) & (lat2d <= lats[1]))
+        print(f'{pv_file}: {100. * np.sum(ok & ~inside) / max(np.sum(ok), 1):.0f}% '
+              'of valid 2 km reflectivity lies outside the Figure 15 domain')
+
+        ax = fig.add_subplot(gs[0, col], projection=pc)
+        cf = tdr_analysis._plot_tdr_panel(ax, ds, lev_i, lons, lats, goes_ds=goes_ds,
+                                          panel_label=lab, title=None)
+        ax.text(0.95, 0.95, time_str, transform=ax.transAxes, ha='right', va='top',
+                fontsize=plt.rcParams['xtick.labelsize'], zorder=3000,
+                bbox=dict(facecolor='white', alpha=1., edgecolor='k',
+                          linewidth=1.2, pad=4))
+        if show_flight_track:
+            seg = (fl_time >= t0) & (fl_time <= t1)
+            ax.plot(fl['LONref'].values[seg], fl['LATref'].values[seg],
+                    color='blue', lw=1.5, zorder=6, transform=pc)
+            ax.set_extent([*lons, *lats], crs=pc)
+        ax.set_xlabel('Longitude (°)', fontsize=label_fs)
+        ax.set_ylabel('Latitude (°)' if col == 0 else '', fontsize=label_fs)
+
+    # shared reflectivity colorbar to the right of panel (b)
+    cax = ax.inset_axes([1.04, 0., 0.05, 1.])
+    cb  = fig.colorbar(cf, cax=cax, orientation='vertical', extend='both')
+    cb.set_label('2 km TDR Reflectivity (dBZ)', fontsize=label_fs)
+
+
+# ---------------------------------------------------------------------------
+# Figure 15: 3 x 2 — TDR east | TDR west // GOES | Skew-T 26 // Skew-T 21 | 22
+# ---------------------------------------------------------------------------
+
+def outflow(show_flight_track=True):
+    """
+    Figure 15: 3 x 2 layout.
+      (a) upper-left   : 2 km TDR reflectivity + barbs, eastern-edge pass (18:38)
+      (b) upper-right  : 2 km TDR reflectivity + barbs, western-edge pass (19:57)
+      (c) middle-left  : GOES-16 RGB (last file in goes-level2-tdr) with white
+                         markers for dropsonde locations 21, 22, and 26.
+      (d) middle-right : Skew-T of dropsonde index 26.
+      (e) lower-left   : Skew-T of dropsonde index 21.
+      (f) lower-right  : Skew-T of dropsonde index 22.
+
+    show_flight_track : draw each pass's P-3 track segment on panels (a), (b).
+
+    Saves to figures/figure15.png
     """
     lons = (-55.5, -52.5)
     lats = (9,     12.5)
@@ -820,20 +884,26 @@ def outflow():
     skewt_width  = panel_height
 
     fig_width  = skewt_width * 2
-    fig_height = panel_height * 2
+    fig_height = panel_height * 3
     fig = plt.figure(figsize=(fig_width, fig_height))
 
-    gs = GridSpec(2, 2, figure=fig,
-                  wspace=0.35, hspace=0.1)
+    # nested grid: extra gap below row 1 only, rows 2-3 keep their spacing
+    outer = GridSpec(2, 1, figure=fig, height_ratios=[1, 2.1], hspace=0.2)
+    top = outer[0].subgridspec(1, 2, wspace=0.35)
+    gs_low = outer[1].subgridspec(2, 2,
+                                 wspace=0.35, hspace=0.22)
 
     label_fs = plt.rcParams['axes.labelsize']
     nudge    = 0.1
     skewt_xlims = [10, 30]
     skewt_ylims = [1020, 645]
 
-    # --- panel (a): GOES RGB + dropsonde markers in white --------------------
+    # --- panels (a), (b): 2 km TDR reflectivity, eastern / western passes ----
+    _outflow_tdr_row(fig, top, path_goes, goes_files, lons, lats, show_flight_track)
+
+    # --- panel (c): GOES RGB + dropsonde markers in white --------------------
     pc      = ccrs.PlateCarree()
-    ax_goes = fig.add_subplot(gs[0, 0], projection=pc)
+    ax_goes = fig.add_subplot(gs_low[0, 0], projection=pc)
 
     synoptic_overview.test_plot(ds_goes, channel='rgb', lats=lats, lons=lons,
                                 ax=ax_goes, fig=fig,
@@ -841,9 +911,12 @@ def outflow():
                                 show_lat=True, show_lon=True,
                                 show_title_banner=False,
                                 show_time=True,
-                                panel_label='a',
+                                panel_label='c',
                                 label_x=0.05, label_y=0.95,
                                 time_x=0.95, time_y=0.95)
+
+    # test_plot only labels the latitude axis when show_lat is on
+    ax_goes.set_xlabel('Longitude (°)', fontsize=label_fs)
 
     for ref_lon, ref_lat, lbl in [(ref_lon21, ref_lat21, '21'),
                                    (ref_lon22, ref_lat22, '22'),
@@ -855,22 +928,22 @@ def outflow():
                          color='w', fontsize=10, fontweight='bold',
                          transform=pc, zorder=1000)
 
-    # --- panel (b): Skew-T dropsonde 26 (upper right) ------------------------
-    skew26 = make_skewt(fig, gs[0, 1], path_drops, sonde_26_file,
-                        panel_label='b',
+    # --- panel (d): Skew-T dropsonde 26 (middle right) -----------------------
+    skew26 = make_skewt(fig, gs_low[0, 1], path_drops, sonde_26_file,
+                        panel_label='d',
                         xlims=skewt_xlims, ylims=skewt_ylims)
     skew26.ax.set_title('Dropsonde 26', fontsize=label_fs)
 
-    # --- panel (c): Skew-T dropsonde 21 (lower left) -------------------------
-    skew21 = make_skewt(fig, gs[1, 0], path_drops, sonde_21_file,
-                        panel_label='c',
+    # --- panel (e): Skew-T dropsonde 21 (lower left) -------------------------
+    skew21 = make_skewt(fig, gs_low[1, 0], path_drops, sonde_21_file,
+                        panel_label='e',
                         xlims=skewt_xlims, ylims=skewt_ylims,
                         add_leg=False)
     skew21.ax.set_title('Dropsonde 21', fontsize=label_fs)
 
-    # --- panel (d): Skew-T dropsonde 22 (lower right) ------------------------
-    skew22 = make_skewt(fig, gs[1, 1], path_drops, sonde_22_file,
-                        panel_label='d',
+    # --- panel (f): Skew-T dropsonde 22 (lower right) ------------------------
+    skew22 = make_skewt(fig, gs_low[1, 1], path_drops, sonde_22_file,
+                        panel_label='f',
                         xlims=skewt_xlims, ylims=skewt_ylims,
                         add_leg=False)
     skew22.ax.set_title('Dropsonde 22', fontsize=label_fs)
@@ -1184,5 +1257,208 @@ def convective_mixing():
     os.makedirs(path_figures, exist_ok=True)
     outfile = path_figures + 'figure14.png'
     plt.savefig(outfile, dpi=300., bbox_inches='tight', pad_inches=0.4)
+    plt.close(fig)
+    print(f'Saved {outfile}')
+
+
+
+def test_convective_advection(sonde_i=16, half_width_km=10.):
+    """
+    TEST / sketch figure: spatial characteristics of dropsonde 16 (the
+    updraft-downdraft couplet observation).
+
+      (a) Horizontal drift of the sonde after launch (km east/north of the
+          launch point), shaded by RH.
+      (b) Drift path atop Pass 2 (19:19 UTC) 2 km TDR reflectivity.
+      (c) Drift path atop Pass 2 TDR rainfall classification.
+      (d) Sonde vertical air velocity (w_wind) vs horizontal wind speed,
+          shaded by RH.
+
+    half_width_km : half-width of the zoomed map domain in (b)/(c).
+
+    Saves to figures/test_convective_advection.png
+    """
+    import tdr_analysis   # local import: reuse the rain-classification colormap
+    from matplotlib.colors import Normalize
+    from cartopy.mpl.ticker import LongitudeFormatter, LatitudeFormatter
+
+    path_drops = str(path_project) + "/data/dropsondes/"
+    path_pv    = str(path_project) + "/data/tdr/plan-view/"
+    path_cls   = str(path_project) + "/data/tdr/precip-classifications/"
+    path_fl    = str(path_project) + "/data/flight-level/"
+    pv_file    = '240715I1_1919_xy.nc'   # Pass 2 (sonde 16 launched 19:14 UTC)
+    class_i    = 2                       # num_cases index of the 1919 volume
+
+    label_fs = plt.rcParams['axes.labelsize']
+    pc       = ccrs.PlateCarree()
+
+    # --- dropsonde data (valid levels only, ordered top -> surface) ----------
+    drop_files = synoptic_overview.pull_files_helper(path_drops)
+    fname      = drop_files[sonde_i]
+    print(f'Sonde {sonde_i}: {fname}')
+    ds = xr.open_dataset(path_drops + fname)
+    df = (ds[['alt', 'lat', 'lon', 'rh', 'w_wind', 'wspd']]
+          .to_dataframe().dropna()
+          .sort_values('alt', ascending=False))
+    alt  = df['alt'].values / 1000.   # km
+    slat = df['lat'].values
+    slon = df['lon'].values
+    rh   = df['rh'].values
+    w    = df['w_wind'].values
+    wspd = df['wspd'].values
+
+    # drift relative to the highest valid fix (~launch point)
+    lat0, lon0 = slat[0], slon[0]
+    km_per_deg = 111.195
+    dx = (slon - lon0) * km_per_deg * np.cos(np.deg2rad(lat0))
+    dy = (slat - lat0) * km_per_deg
+    print(f'Total drift: {dx[-1]:.2f} km east, {dy[-1]:.2f} km north '
+          f'({np.hypot(dx[-1], dy[-1]):.2f} km) over {alt[0]:.2f} km of descent')
+
+    rh_norm = Normalize(vmin=np.floor(rh.min() / 5) * 5, vmax=100.)
+    rh_cmap = 'BrBG'   # brown = dry, green = moist
+
+    # --- TDR Pass 2: 2 km reflectivity + classification ----------------------
+    tdr   = xr.open_dataset(path_pv + pv_file)
+    lev2  = int(np.argmin(np.abs(tdr['level'].values - 2.)))
+    lat2d = tdr['LATITUDE'].isel(time=0).values
+    lon2d = tdr['LONGITUDE'].isel(time=0).values
+    dbz   = tdr['REFLECTIVITY'].isel(time=0, level=lev2).values
+    dbz   = np.where(dbz < -998., np.nan, dbz)
+    cls   = (xr.open_dataset(path_cls + 'tdr_aew_rainfall_classifications.nc')
+             ['rainfall_classification'].isel(num_cases=class_i).values)
+
+    # zoomed domain centered on the launch point
+    dlat = half_width_km / km_per_deg
+    dlon = half_width_km / (km_per_deg * np.cos(np.deg2rad(lat0)))
+    lons = (lon0 - dlon, lon0 + dlon)
+    lats = (lat0 - dlat, lat0 + dlat)
+
+    # P-3 flight track around the launch (context on map panels)
+    fl      = xr.open_dataset(path_fl + '20240715I1_A_small.nc', decode_times=False)
+    fl_time = build_time_array(fl, axis_type='decimal')
+    lt      = pd.Timestamp(ds.launch_time.values)
+    t_l     = lt.hour + lt.minute / 60 + lt.second / 3600
+    fl_m    = (fl_time >= t_l - 5 / 60) & (fl_time <= t_l + 5 / 60)
+    import kinematic_partitions as kp
+    _, fl_rh_all = kp.flightlevel_rh_thetae(fl)   # recomputed FL RH (%)
+    fl_lon = fl['LONref'].values[fl_m]
+    fl_lat = fl['LATref'].values[fl_m]
+    fl_rh  = np.asarray(fl_rh_all)[fl_m]
+    fl_w   = fl['UWZ.d'].values[fl_m]
+    w_norm = Normalize(vmin=-6., vmax=6.)
+    w_cmap = 'RdBu_r'   # red = updraft, blue = downdraft
+
+    # --- figure --------------------------------------------------------------
+    fig = plt.figure(figsize=(11, 11.5))
+    gs  = GridSpec(2, 2, figure=fig, wspace=0.35, hspace=0.45)
+
+    def _panel_label(ax, lbl):
+        ax.text(0.04, 0.96, f'({lbl})', transform=ax.transAxes,
+                ha='left', va='top', fontsize=label_fs, zorder=1000,
+                bbox=dict(facecolor='white', alpha=1., edgecolor='k',
+                          linewidth=1.2, pad=4))
+
+    def _drift_on_map(ax, fl_var, fl_cmap, fl_norm):
+        # P-3 track (±5 min of launch) shaded by a flight-level variable
+        ax.plot(fl_lon, fl_lat, color='k', lw=5., transform=pc, zorder=38)
+        fl_sc = ax.scatter(fl_lon, fl_lat, c=fl_var, cmap=fl_cmap, norm=fl_norm,
+                           s=8, edgecolor='none', transform=pc, zorder=40)
+        ax.plot([], [], color='k', lw=2.5, label='P-3 track ($\\pm$5 min)')
+        ax.plot(slon, slat, color='k', lw=3.5, transform=pc, zorder=45)
+        sc = ax.scatter(slon, slat, c=rh, cmap=rh_cmap, norm=rh_norm, s=6,
+                        transform=pc, zorder=50)
+        ax.scatter(lon0, lat0, marker='^', s=60, facecolor='w', edgecolor='k',
+                   transform=pc, zorder=60, label='Launch')
+        ax.scatter(slon[-1], slat[-1], marker='X', s=60, facecolor='w',
+                   edgecolor='k', transform=pc, zorder=60, label='Splash')
+        return fl_sc
+
+    def _decorate_map(ax, title):
+        ax.set_extent([lons[0], lons[1], lats[0], lats[1]], crs=pc)
+        xt = np.linspace(lons[0], lons[1], 4)
+        yt = np.linspace(lats[0], lats[1], 4)
+        ax.set_xticks(xt, crs=pc)
+        ax.set_yticks(yt, crs=pc)
+        ax.xaxis.set_major_formatter(LongitudeFormatter(number_format='.2f'))
+        ax.yaxis.set_major_formatter(LatitudeFormatter(number_format='.2f'))
+        plt.setp(ax.get_xticklabels(), rotation=30, ha='right')
+        ax.gridlines(crs=pc, linewidth=0.4, color='0.6', linestyle='--',
+                     xlocs=xt, ylocs=yt)
+        ax.set_title(title, fontsize=label_fs)
+
+    # (a) drift path in km ----------------------------------------------------
+    ax_a = fig.add_subplot(gs[0, 0])
+    ax_a.plot(dx, dy, color='k', lw=3.5, zorder=1)
+    sc_a = ax_a.scatter(dx, dy, c=rh, cmap=rh_cmap, norm=rh_norm, s=10, zorder=2)
+    ax_a.scatter(0, 0, marker='^', s=70, facecolor='w', edgecolor='k',
+                 zorder=5, label=f'Launch ({alt[0]:.1f} km)')
+    ax_a.scatter(dx[-1], dy[-1], marker='X', s=70, facecolor='w',
+                 edgecolor='k', zorder=5, label='Splash')
+    # altitude annotations every 0.5 km
+    for z in np.arange(0.5, alt[0], 0.5):
+        k = int(np.argmin(np.abs(alt - z)))
+        ax_a.annotate(f'{z:.1f} km', (dx[k], dy[k]), xytext=(6, 0),
+                      textcoords='offset points', fontsize=8, va='center')
+    ax_a.set_aspect('equal', adjustable='datalim')
+    ax_a.set_xlabel('Eastward drift (km)', fontsize=label_fs)
+    ax_a.set_ylabel('Northward drift (km)', fontsize=label_fs)
+    ax_a.grid(True, alpha=0.3)
+    ax_a.legend(loc='upper left', bbox_to_anchor=(0.0, 0.87), fontsize=plt.rcParams['legend.fontsize'],
+                fancybox=False, edgecolor='k', framealpha=1)
+    ax_a.set_title(f'Dropsonde {sonde_i} drift', fontsize=label_fs)
+    cb_a = fig.colorbar(sc_a, ax=ax_a, shrink=0.85)
+    cb_a.set_label('RH (%)', fontsize=label_fs)
+    _panel_label(ax_a, 'a')
+
+    # (b) drift atop 2 km reflectivity ---------------------------------------
+    ax_b = fig.add_subplot(gs[0, 1], projection=pc)
+    cf_b = ax_b.contourf(lon2d, lat2d, dbz, levels=np.arange(0, 46, 2.5),
+                         cmap='RdYlBu_r', extend='both', transform=pc)
+    fl_sc_b = _drift_on_map(ax_b, fl_rh, rh_cmap, rh_norm)
+    _decorate_map(ax_b, 'Pass 2 (19:19 UTC): 2 km reflectivity')
+    ax_b.legend(loc='lower right', fontsize=plt.rcParams['legend.fontsize'],
+                fancybox=False, edgecolor='k', framealpha=1)
+    cb_b = fig.colorbar(cf_b, ax=ax_b, shrink=0.85)
+    cb_b.set_label('2 km TDR Reflectivity (dBZ)', fontsize=label_fs)
+    cb_b2 = fig.colorbar(fl_sc_b, ax=ax_b, orientation='horizontal',
+                         shrink=0.8, pad=0.16, aspect=30)
+    cb_b2.set_label('RH (%): P-3 flight level & dropsonde', fontsize=label_fs)
+    _panel_label(ax_b, 'b')
+
+    # (c) drift atop rainfall classification ---------------------------------
+    ax_c = fig.add_subplot(gs[1, 0], projection=pc)
+    c_c  = ax_c.pcolormesh(lon2d, lat2d, cls, cmap=tdr_analysis._rain_cmap(),
+                           vmin=-0.5, vmax=4.5, shading='nearest', transform=pc)
+    fl_sc_c = _drift_on_map(ax_c, fl_w, w_cmap, w_norm)
+    _decorate_map(ax_c, 'Pass 2 (19:19 UTC): rainfall classification')
+    cb_c = fig.colorbar(c_c, ax=ax_c, shrink=0.85, ticks=[0, 1, 2, 3, 4])
+    cb_c.ax.set_yticklabels(['Weak Echo', 'Stratiform', 'Shallow Conv.',
+                             'Mod. Conv.', 'Strong Conv.'])
+    cb_c2 = fig.colorbar(fl_sc_c, ax=ax_c, orientation='horizontal',
+                         shrink=0.8, pad=0.16, aspect=30, extend='both')
+    cb_c2.set_label('P-3 flight-level w (m s$^{-1}$)', fontsize=label_fs)
+    _panel_label(ax_c, 'c')
+
+    # (d) height vs w ---------------------------------------------------------
+    ax_d = fig.add_subplot(gs[1, 1])
+    ax_d.plot(w, alt, color='0.75', lw=0.8, zorder=1)
+    sc_d = ax_d.scatter(w, alt, c=rh, cmap=rh_cmap, norm=rh_norm, s=12,
+                        edgecolor='none', zorder=2)
+    ax_d.axvline(0, color='k', lw=0.6, ls='--', alpha=0.5)
+    ax_d.set_ylim(0, np.ceil(alt[0] * 2) / 2)
+    ax_d.set_xlabel('Vertical velocity (m s$^{-1}$)', fontsize=label_fs)
+    ax_d.set_ylabel('Height (km)', fontsize=label_fs)
+    ax_d.grid(True, alpha=0.3)
+    ax_d.set_title(f'Dropsonde {sonde_i}: vertical velocity', fontsize=label_fs)
+    cb_d = fig.colorbar(sc_d, ax=ax_d, shrink=0.85)
+    cb_d.set_label('RH (%)', fontsize=label_fs)
+    _panel_label(ax_d, 'd')
+
+    # --- save ----------------------------------------------------------------
+    path_figures_temp = str(path_project) + "/figures-v-temp-2026-11-09-tdr-class-check/"
+    os.makedirs(path_figures_temp, exist_ok=True)
+    outfile = path_figures_temp + 'test_convective_advection.png'
+    plt.savefig(outfile, dpi=200., bbox_inches='tight', pad_inches=0.3)
     plt.close(fig)
     print(f'Saved {outfile}')

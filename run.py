@@ -22,6 +22,20 @@ import supplemental_calcs
 import tdr_analysis_new_cross
 import kinematic_partitions
 
+# ---- TEMPORARY: hide subplot labels "(a)", "(b)", ... in every figure -------
+# (for cleaner presentation output; set HIDE_PANEL_LABELS = False to restore)
+import re
+import matplotlib.axes
+HIDE_PANEL_LABELS = False
+if HIDE_PANEL_LABELS:
+    _orig_ax_text = matplotlib.axes.Axes.text
+    def _text_no_panel_labels(self, x, y, s, *args, **kwargs):
+        t = _orig_ax_text(self, x, y, s, *args, **kwargs)
+        if isinstance(s, str) and re.fullmatch(r'\([a-l]\)', s.strip()):
+            t.set_visible(False)
+        return t
+    matplotlib.axes.Axes.text = _text_no_panel_labels
+
  #%%
 # make the plots here!
 
@@ -144,13 +158,20 @@ kinematic_partitions.tdr_class_check()
 kinematic_partitions.tdr_offmcs_mask_check()
 
 #%%
+# Test: Figure 7 subplot (b) alone (Pass 2, 2 km reflectivity), no panel letter
+tdr_analysis.tdr_pass2_2km_test(stitch_tdr_passes=False, show_flight_track=False)
+
+#%%
 # Check: spectral analysis of buffer zone / SAL flight-level moisture (spikes?)
 kinematic_partitions.flightlevel_sal_buffer_spectra()
 
-# %%
 
 #%%
 # Test: candidate cold-top IR colormaps (figure 2 zoom panel)
 synoptic_overview.ir_cmap_test()
 
+
+# %%
+# Test: look at convective dropsonde 16 advection from dry dd to moist ud. spatial evolution vs radar classes and flight level data?
+dropsonde_profiles.test_convective_advection()
 # %%

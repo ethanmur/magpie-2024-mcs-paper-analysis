@@ -511,6 +511,70 @@ def tdr_radar_figure(cross_endpoints_1=(10.55, -54.3, 10.15, -53.7),
 
 
 
+def tdr_pass2_2km_test(stitch_tdr_passes=False, stitch_buffer_km=5., panel_height=4.5,
+                       show_flight_track=False):
+    """
+    Test figure: Figure 7 subplot (b) on its own (Pass 2, 19:19 UTC TDR
+    reflectivity at 2 km + GOES RGB + wind barbs + flight track), without the
+    panel letter but with the lat/lon labels and colorbar.
+
+    Saves to figures-v-temp-2026-11-09-tdr-class-check/tdr_pass2_2km.png
+    """
+    if stitch_tdr_passes:
+        lons, lats = (-55., -52.8), (9., 12.25)
+    else:
+        lons, lats = (-55., -53.), (9., 12.)
+
+    path_pv   = path_data + "tdr/plan-view/"
+    path_goes = path_data + "goes-level2-tdr/"
+    pv_file   = '240715I1_1919_xy.nc'
+
+    # GOES files sorted alphabetically -> same order as TDR passes (Pass 2 = index 1)
+    goes_files = synoptic_overview.pull_files_helper(path_goes)
+    goes_ds    = synoptic_overview.data_subset(path_goes, goes_files[1], lats, lons)
+    tdr_ds     = xr.open_dataset(path_pv + pv_file)
+
+    levels  = tdr_ds['level'].values
+    lev_2km = int(np.argmin(np.abs(levels - 2.)))
+
+    # flight track for this pass
+    fl = xr.open_dataset('/Users/ethanmurray/files-research-postdoc/data/aew/flight-level/'
+                         '20240715I1_A_small.nc', decode_times=False)
+    fl_lat  = fl['LATref'].values
+    fl_lon  = fl['LONref'].values
+    fl_time = magpie_data_plotting.build_time_array(fl, axis_type='decimal')
+    seg = (fl_time >= 18.95) & (fl_time <= 19.45)
+
+    asp          = synoptic_overview._panel_aspect(lons, lats)
+    panel_width  = panel_height * asp
+    cbar_width   = 0.25
+    fig = plt.figure(figsize=(panel_width + cbar_width, panel_height))
+    gs  = GridSpec(1, 2, figure=fig, width_ratios=[panel_width, cbar_width], wspace=0.22)
+    label_fs = plt.rcParams['axes.labelsize']
+
+    ax = fig.add_subplot(gs[0, 0], projection=ccrs.PlateCarree())
+    cf = _plot_tdr_panel(ax, tdr_ds, lev_2km, lons, lats, goes_ds=goes_ds,
+                         panel_label=None, title='Pass 2: 19:19 UTC', show_barbs=True)
+    if stitch_tdr_passes:
+        _stitch_offmcs_dbz(ax, path_pv, '240715I1_1919_xy.nc', '240715I1_1838_xy.nc',
+                           2., buffer_km=stitch_buffer_km)
+    if show_flight_track:
+        ax.plot(fl_lon[seg], fl_lat[seg], color='blue', lw=1.5, zorder=6,
+                transform=ccrs.PlateCarree())
+    ax.set_ylabel('Latitude (°)', fontsize=label_fs)
+    ax.set_xlabel('Longitude (°)', fontsize=label_fs)
+
+    cax = fig.add_subplot(gs[0, 1])
+    cb  = fig.colorbar(cf, cax=cax, orientation='vertical', extend='both')
+    cb.set_label('2 km TDR Reflectivity (dBZ)', fontsize=label_fs)
+
+    out_dir = str(path_project) + "/figures-v-temp-2026-11-09-tdr-class-check/"
+    os.makedirs(out_dir, exist_ok=True)
+    plt.savefig(out_dir + 'tdr_pass2_2km.png', dpi=300, bbox_inches='tight')
+    plt.close(fig)
+    print('Saved tdr_pass2_2km.png')
+
+
 def plot_tdr_curtains(convective_axis_deg=None, add_barbs=False, add_vort=False,
                       x_axis='distance', p3_speed=110., cross_endpoints=(10.55, -54.3, 10.15, -53.7),
                       passind=None, inset_extend_km=18.):
